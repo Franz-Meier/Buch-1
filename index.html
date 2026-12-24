@@ -1,0 +1,108 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Songbuch</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#5b3fd1">
+<meta name="claude:search" content="Eine Notiz-App für Songtexte mit Beats. Man schreibt Texte, verknüpft Audiodateien oder baut einen Drumbeat. Sieht aus wie ein liniertes Heft.">
+<style>
+:root{--bg:#e9eef6;--paper:#fbfcff;--ink:#18213a;--line:#c9d6ee;--acc:#5b3fd1;--on:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#121829;--paper:#1a2238;--ink:#e8ecfa;--line:#303c60;--acc:#a893ff;--on:#121829;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#121829;--paper:#1a2238;--ink:#e8ecfa;--line:#303c60;--acc:#a893ff;--on:#121829;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:1rem}h1{margin:0 0 .8rem;font:700 2rem Georgia,serif}
+button,select,input,textarea{font:inherit;color:inherit}
+button,select,.file{min-height:44px;padding:.4rem .8rem;border:1px solid var(--line);border-radius:8px;background:var(--paper);cursor:pointer}
+.p{background:var(--acc);color:var(--on);border-color:var(--acc)}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.6rem 0}
+.song{display:block;width:100%;text-align:left;margin-bottom:.5rem}
+#title{width:100%;border:0;background:none;font:700 1.5rem Georgia,serif}
+#text{outline-offset:2px;white-space:pre-wrap;overflow-wrap:anywhere;width:100%;min-height:70vh;border:0;border-radius:8px;padding:0 .8rem;line-height:32px;font:17px/32px Georgia,serif;background:var(--paper) repeating-linear-gradient(transparent 0 31px,var(--line) 31px 32px);background-attachment:local}
+audio{width:100%}.grid{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;align-items:center;font-size:.8rem}
+.grid button{padding:0;min-height:36px}.grid .on{background:var(--acc)}.grid .beat{border-color:var(--acc)}.mix{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;margin-top:.5rem}.mix input{width:60%}.grid .now{outline:2px solid var(--ink)}
+[hidden]{display:none!important}#text:empty::before{content:'Schreib deine erste Zeile …';opacity:.5}summary{min-height:44px;padding:.6rem 0;font-weight:700;cursor:pointer}.c{width:40px;padding:0;font-weight:700}.m{display:inline-block;padding:0 .5rem;border-radius:12px;background:var(--acc);color:var(--on);font:13px/24px system-ui;cursor:pointer;user-select:none}#desc{flex:1;min-width:10rem;min-height:44px;padding:0 .6rem;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
+</style></head><body><main>
+<section id="list"><h1>Songbuch</h1><button class="p" id="new">Neuer Song</button><div class="row"></div><div id="songs"></div></section>
+<section id="edit" hidden>
+<div class="row"><button id="back">Zurück</button><button id="del">Song löschen</button></div>
+<input id="title" placeholder="Songtitel" aria-label="Songtitel">
+<div class="row" id="tools">
+<button class="c" data-c="foreColor" data-v="#e0455a" style="color:#e0455a" aria-label="Schrift rot">A</button>
+<button class="c" data-c="foreColor" data-v="#2f86d6" style="color:#2f86d6" aria-label="Schrift blau">A</button>
+<button class="c" data-c="foreColor" data-v="#27965a" style="color:#27965a" aria-label="Schrift grün">A</button>
+<button class="c" data-c="hiliteColor" data-v="rgba(255,210,0,.4)" style="background:rgba(255,210,0,.4)" aria-label="Gelb markieren">M</button>
+<button class="c" data-c="hiliteColor" data-v="rgba(255,80,170,.35)" style="background:rgba(255,80,170,.35)" aria-label="Pink markieren">M</button>
+<button data-c="removeFormat">Normal</button><button id="mark">Beat-Marke setzen</button></div>
+<div id="text" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Songtext"></div>
+<details><summary>Beats und Sampler</summary>
+<h3>Eigener Beat</h3>
+<label class="file">Audiodatei wählen<input type="file" id="file" accept="audio/*" hidden></label>
+<p id="bn"></p><audio id="player" controls loop hidden></audio>
+<h3>Drumcomputer</h3>
+<div class="row"><button class="p" id="play">Abspielen</button><label>Tempo <span id="bv"></span><br><input type="range" id="bpm" min="60" max="180"></label></div>
+<div class="row"><input id="desc" placeholder="z. B. langsamer, trauriger Trap" aria-label="Beat beschreiben"><button id="gen">Beat erzeugen</button></div>
+<div class="grid" id="grid"></div>
+</details></section></main>
+<script>
+const $=id=>document.getElementById(id);
+let songs=[],cur,db,timer,step=0,ac;
+try{songs=JSON.parse(localStorage.getItem('songs'))||[]}catch(e){}
+const save=()=>{try{localStorage.setItem('songs',JSON.stringify(songs))}catch(e){}};
+try{const r=indexedDB.open('beats',1);r.onupgradeneeded=()=>r.result.createObjectStore('b');r.onsuccess=()=>{db=r.result}}catch(e){}
+const mem={};
+function list(){$('songs').textContent='';if(!songs.length)$('songs').textContent='Noch keine Songs. Leg deinen ersten an.';
+songs.forEach(s=>{const b=document.createElement('button');b.className='song';b.textContent=s.title||'Ohne Titel';b.onclick=()=>open(s);$('songs').append(b)})}
+function show(f){const p=$('player');if(p.src)URL.revokeObjectURL(p.src);p.removeAttribute('src');p.hidden=!f;if(f)p.src=URL.createObjectURL(f);$('bn').textContent=f?f.name:'Noch kein Beat verknüpft.'}
+function open(s){cur=s;$('list').hidden=true;$('edit').hidden=false;$('title').value=s.title;if(s.html==null){const d=document.createElement('div');d.textContent=s.text;s.html=d.innerHTML}$('text').innerHTML=s.html;up(s);$('bpm').value=s.bpm;$('bv').textContent=s.bpm;grid();show(mem[s.id]);
+if(!mem[s.id]&&db){const q=db.transaction('b').objectStore('b').get(s.id);q.onsuccess=()=>{if(cur===s&&q.result)show(q.result)}}}
+$('new').onclick=()=>{const s={id:String(Date.now()),title:'',text:'',bpm:90,pat:[[1,0,0,0,1,0,0,0],[0,0,1,0,0,0,1,0],[1,1,1,1,1,1,1,1]]};songs.unshift(s);save();open(s)};
+$('back').onclick=()=>{stop();$('player').pause();$('edit').hidden=true;$('list').hidden=false;list()};
+let sure;$('del').onclick=()=>{if(!sure){sure=1;$('del').textContent='Wirklich löschen?';setTimeout(()=>{sure=0;$('del').textContent='Song löschen'},3000);return}
+sure=0;$('del').textContent='Song löschen';songs=songs.filter(s=>s!==cur);if(db)db.transaction('b','readwrite').objectStore('b').delete(cur.id);save();$('back').onclick()};
+$('title').oninput=e=>{cur.title=e.target.value;save()};
+const keep=()=>{cur.html=$('text').innerHTML;save()};$('text').oninput=keep;
+$('text').onpaste=e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))};$('text').ondrop=e=>e.preventDefault();
+function plain(){const ex=(c,v)=>document.execCommand(c,false,v);ex('styleWithCSS',true);ex('removeFormat');ex('foreColor','#010203');ex('hiliteColor','#040506');
+$('text').querySelectorAll('[style],font').forEach(el=>{if(el.style.color=='rgb(1, 2, 3)'||el.getAttribute('color')=='#010203')el.style.color='',el.removeAttribute('color');if(el.style.backgroundColor=='rgb(4, 5, 6)')el.style.backgroundColor=''});keep()}
+$('mark').onpointerdown=$('mark').onmousedown=e=>e.preventDefault();
+$('mark').onclick=()=>{const p=$('player'),t=p.hidden?0:Math.floor(p.currentTime),m=document.createElement('span');m.className='m';m.contentEditable='false';m.dataset.t=t;m.textContent='▶ '+Math.floor(t/60)+':'+String(t%60).padStart(2,'0');
+const s=getSelection();let r=s.rangeCount&&s.getRangeAt(0);if(!r||!$('text').contains(r.startContainer)){r=document.createRange();r.selectNodeContents($('text'))}r.collapse(false);r.insertNode(m);r.setStartAfter(m);r.collapse(true);s.removeAllRanges();s.addRange(r);keep()};
+$('text').onclick=e=>{const m=e.target.closest('.m'),p=$('player');if(m&&!p.hidden){p.currentTime=+m.dataset.t;p.play()}};
+$('gen').onclick=()=>{const d=$('desc').value.toLowerCase(),has=x=>new RegExp(x).test(d),bits=x=>[...x].map(Number),none='0000000000000000';
+let [b,k,s,hh,sw]=has('trap|drill')?[140,'1000000100100000','0000000010000000','1111111111101111',0]:has('house|techno|dance|party')?[124,'1000100010001000','0000100000001000','0010001000100010',0]:has('rock|punk|pop')?[112,'1000000010100000','0000100000001000','1010101010101010',0]:has('lofi|lo-fi|chill|ruhig|balla')?[76,'1000000001100000','0000100000001000','1010101010101010',.35]:[90,'1010000000110000','0000100000001000','1010101010101010',.25];
+if(has('langsam'))b-=16;if(has('schnell'))b+=18;const n=d.match(/(\d{2,3}) ?bpm/);if(n)b=+n[1];
+cur.bpm=Math.min(180,Math.max(60,b));cur.swing=sw;cur.room=has('lofi|chill|traurig|balla')?.45:.2;cur.hell=has('fröhlich|happy|hell|sommer|gute laune');
+cur.pat=[bits(k),bits(s),bits(hh),bits(has('ohne bass')?none:'1000001010000010'),bits(has('ohne melodie')?none:'1000001000100100'),bits(has('ohne akkorde')?none:'1000100010001000')];
+$('bpm').value=cur.bpm;$('bv').textContent=cur.bpm;save();grid();if(timer){stop();start()}};
+document.querySelectorAll('#tools button[data-c]').forEach(b=>{b.onpointerdown=b.onmousedown=e=>e.preventDefault();b.onclick=()=>{if(b.dataset.c=='removeFormat')return plain();document.execCommand('styleWithCSS',false,true);document.execCommand(b.dataset.c,false,b.dataset.v);keep()}});
+$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;mem[cur.id]=f;show(f);if(db)db.transaction('b','readwrite').objectStore('b').put(f,cur.id);e.target.value=''};
+const NAMES=['Kick','Snare','Hi-Hat','Bass','Melodie','Akkorde'],VOL=[.9,.6,.3,.5,.3,.25];
+function up(s){s.pat=s.pat.map(p=>p.length==8?p.flatMap(v=>[v,0]):p);while(s.pat.length<6)s.pat.push(Array(16).fill(0));s.vol=s.vol||VOL.slice();s.swing=s.swing||0;s.room=s.room??.2}
+function grid(){const g=$('grid');g.textContent='';
+const slider=(label,val,max,set)=>{const l=document.createElement('label'),i=document.createElement('input');l.className='mix';i.type='range';i.max=max;i.step=.01;i.value=val;i.oninput=()=>{set(+i.value);save()};l.append(label,i);g.append(l)};
+slider('Swing',cur.swing,.6,v=>cur.swing=v);slider('Hall',cur.room,.8,v=>{cur.room=v;if(wet)wet.gain.value=v});
+NAMES.forEach((n,r)=>{slider(n,cur.vol[r],1,v=>cur.vol[r]=v);
+for(let i=0;i<16;i++){const b=document.createElement('button');b.dataset.s=i;b.className=cur.pat[r][i]?'on':(i%4?'':'beat');b.ariaLabel=n+' Schritt '+(i+1);b.onclick=()=>{cur.pat[r][i]^=1;b.classList.toggle('on');save()};g.append(b)}})}
+let bus,wet,noise,next;
+function init(){ac=new AudioContext();const c=ac.createDynamicsCompressor();c.connect(ac.destination);bus=ac.createGain();bus.gain.value=.8;bus.connect(c);
+const len=ac.sampleRate*1.5,ir=ac.createBuffer(2,len,ac.sampleRate);for(let k=0;k<2;k++){const a=ir.getChannelData(k);for(let i=0;i<len;i++)a[i]=(Math.random()*2-1)*Math.pow(1-i/len,3)}
+const rv=ac.createConvolver();rv.buffer=ir;wet=ac.createGain();wet.connect(rv);rv.connect(c);
+noise=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);const a=noise.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1}
+function voice(t,vol,dur,freq,type,o={}){const g=ac.createGain();g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(Math.max(vol,.001),t+(o.att||.004));g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+let s;if(type=='noise'){s=ac.createBufferSource();s.buffer=noise}else{s=ac.createOscillator();s.type=type;s.frequency.setValueAtTime(freq,t);if(o.drop)s.frequency.exponentialRampToValueAtTime(o.drop,t+.12)}
+let out=s;if(o.f){const f=ac.createBiquadFilter();f.type=o.ft||'lowpass';f.frequency.value=o.f;s.connect(f);out=f}
+out.connect(g);g.connect(bus);if(o.send)g.connect(wet);s.start(t);s.stop(t+dur+.02)}
+function hit(r,i,t){const v=cur.vol[r],c=Math.floor(i/4),hell=cur.hell,root=(hell?[65.4,49,55,43.65]:[55,43.65,65.4,49])[c],
+chord=(hell?[[262,330,392],[247,294,392],[220,262,330],[220,262,349]]:[[220,262,330],[220,262,349],[262,330,392],[247,294,392]])[c];
+if(r==0)voice(t,v,.35,160,'sine',{drop:45});
+if(r==1){voice(t,v,.18,0,'noise',{f:1800,ft:'bandpass',send:1});voice(t,v*.5,.1,190,'triangle')}
+if(r==2)voice(t,v*(i%2?.6:1),.05,0,'noise',{f:8000,ft:'highpass'});
+if(r==3){voice(t,v,.4,root,'sine');voice(t,v*.4,.3,root*2,'sawtooth',{f:400})}
+if(r==4)voice(t,v,.4,chord[[0,1,2,1][i%4]]*2,'triangle',{send:1});
+if(r==5)chord.forEach(n=>voice(t,v*.4,1.2,n,'sawtooth',{f:1100,att:.08,send:1}))}
+function stop(){clearInterval(timer);timer=null;$('play').textContent='Abspielen'}
+function start(){if(!ac)init();ac.resume();wet.gain.value=cur.room;step=0;next=ac.currentTime+.05;$('play').textContent='Stoppen';
+timer=setInterval(()=>{while(next<ac.currentTime+.12){const i=step%16,d=15/cur.bpm,t=next+(i%2?d*cur.swing:0);cur.pat.forEach((p,r)=>p[i]&&hit(r,i,t));
+setTimeout(()=>timer&&document.querySelectorAll('#grid button').forEach(b=>b.classList.toggle('now',b.dataset.s==i)),Math.max(0,(t-ac.currentTime)*1000));next+=d;step++}},25)}
+$('play').onclick=()=>timer?stop():start();
+$('bpm').oninput=e=>{cur.bpm=+e.target.value;$('bv').textContent=cur.bpm;save();if(timer){stop();start()}};
+list();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
